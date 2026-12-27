@@ -218,6 +218,46 @@ class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
         ]);
     }
 
+    public function test_closure_from_callable_through_a_name_is_reported_but_not_with_a_closure_or_a_literal(): void
+    {
+        $message = static fn (string $callee, string $type): string => sprintf(
+            '`Closure::fromCallable()` makes a `Closure` from a name `%s` holds (`%s`), which PHPStan can\'t follow to a declaration.',
+            $callee,
+            $type,
+        );
+        $drop = ' Then drop `Closure::fromCallable()`, which a `Closure` doesn\'t need.';
+        $handler = 'IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\data\\ClosureFromCallable\\Handler';
+
+        $this->analyse([__DIR__ . '/data/closure-from-callable.php'], [
+            [
+                $message('$handler', 'string'),
+                18,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable such as `strlen(...)` or `$this->handle(...)`.' . $drop,
+            ],
+            [
+                $message('$name', "'strlen'"),
+                20,
+                '`$name` is always `\'strlen\'`: pass `strlen(...)`.',
+            ],
+            [
+                $message('$either', "'strlen'|'trim'"),
+                22,
+                'Make `$either` a `Closure`, built from a first-class callable such as `strlen(...)` or `$this->handle(...)`.' . $drop,
+            ],
+            [
+                $message('$handler', 'string'),
+                23,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable such as `strlen(...)` or `$this->handle(...)`.' . $drop,
+            ],
+            [
+                '`Closure::fromCallable()` makes a `Closure` from `$object` (`' . $handler . '`), which runs its `__invoke()` without naming it.',
+                24,
+                'Give `' . $handler . '` a method named for what it does in place of `__invoke()`, and pass that method, such as `$object->handle(...)`.'
+                    . ' If callers pass different functions, take a `Closure` instead.',
+            ],
+        ]);
+    }
+
     public function test_a_function_of_this_project_named_call_user_func_is_allowed(): void
     {
         $this->analyse([__DIR__ . '/data/own-call-user-func.php'], []);

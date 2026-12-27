@@ -37,6 +37,8 @@ final readonly class CallsThroughANameHeldInAVariable
 {
     private const string IDENTIFIER = 'call.nameInVariable';
 
+    private const string NOT_FROM_CALLABLE = ' Don\'t pass the name to `Closure::fromCallable()`, which calls through the same name.';
+
     public function __construct(
         private ExprPrinter $printer,
         private ReflectionProvider $reflectionProvider,
@@ -59,7 +61,7 @@ final readonly class CallsThroughANameHeldInAVariable
         return [$this->error(
             $call,
             $this->calleeMessage($call->name, $call->isFirstClassCallable(), $scope),
-            $this->calleeTip($call->name, $scope),
+            $this->calleeTip($call->name, $scope, false, self::NOT_FROM_CALLABLE),
         )];
     }
 
@@ -83,6 +85,10 @@ final readonly class CallsThroughANameHeldInAVariable
      */
     public function staticCall(StaticCall $call, Scope $scope): array
     {
+        if ($call->class instanceof Name && $call->name instanceof Identifier) {
+            return $this->fromCallable($call, $call->class, $call->name, $scope);
+        }
+
         $errors = [];
 
         if ($call->class instanceof Expr) {
@@ -102,6 +108,47 @@ final readonly class CallsThroughANameHeldInAVariable
         }
 
         return $errors;
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    private function fromCallable(StaticCall $call, Name $class, Identifier $method, Scope $scope): array
+    {
+        if (
+            $call->isFirstClassCallable()
+            || strcasecmp($scope->resolveName($class), Closure::class) !== 0
+            || $method->toLowerString() !== 'fromcallable'
+        ) {
+            return [];
+        }
+
+        $callee = $call->getArgs()[0] ?? null;
+
+        if ($callee === null || self::isLiteralCallable($callee->value) || self::isClosure($callee->value, $scope)) {
+            return [];
+        }
+
+        return [$this->error(
+            $call,
+            $scope->getType($callee->value)->isObject()->yes()
+                ? sprintf(
+                    '`Closure::fromCallable()` makes a `Closure` from %s%s, which runs its `__invoke()` without naming it.',
+                    $this->code($callee->value),
+                    $this->typeInBrackets($callee->value, $scope),
+                )
+                : sprintf(
+                    '`Closure::fromCallable()` makes a `Closure` from a name %s holds%s, which PHPStan can\'t follow to a declaration.',
+                    $this->code($callee->value),
+                    $this->typeInBrackets($callee->value, $scope),
+                ),
+            $this->calleeTip(
+                $callee->value,
+                $scope,
+                true,
+                ' Then drop `Closure::fromCallable()`, which a `Closure` doesn\'t need.',
+            ),
+        )];
     }
 
     /**
@@ -298,8 +345,6 @@ final readonly class CallsThroughANameHeldInAVariable
             return [];
         }
 
-        $tip = $this->calleeTip($callee->value, $scope);
-
         return [$this->error(
             $call,
             $scope->getType($callee->value)->isObject()->yes()
@@ -315,9 +360,12 @@ final readonly class CallsThroughANameHeldInAVariable
                     $this->code($callee->value),
                     $this->typeInBrackets($callee->value, $scope),
                 ),
-            $this->onlyFunctionName($callee->value, $scope) === null && self::onlyInvokedClass($callee->value, $scope) === null
-                ? sprintf('%s Then call `%s()` itself in place of `%s()`.', $tip, $this->operand($callee->value), $function)
-                : $tip,
+            $this->calleeTip(
+                $callee->value,
+                $scope,
+                false,
+                self::NOT_FROM_CALLABLE . sprintf(' Then call `%s()` itself in place of `%s()`.', $this->operand($callee->value), $function),
+            ),
         )];
     }
 
@@ -380,23 +428,32 @@ final readonly class CallsThroughANameHeldInAVariable
         );
     }
 
-    private function calleeTip(Expr $callee, Scope $scope): string
+    /**
+     * How to name the function $callee holds: called here, or handed on to code that calls it ($handedOn);
+     * $closureSuffix follows the advice to make it a Closure
+     */
+    private function calleeTip(Expr $callee, Scope $scope, bool $handedOn, string $closureSuffix): string
     {
         $functionName = $this->onlyFunctionName($callee, $scope);
 
         if ($functionName !== null) {
-            return $this->always($callee, $scope, sprintf('call `%s()` by name.', $functionName));
+            return $this->always(
+                $callee,
+                $scope,
+                $handedOn ? sprintf('pass `%s(...)`.', $functionName) : sprintf('call `%s()` by name.', $functionName),
+            );
         }
 
         $invokedClass = self::onlyInvokedClass($callee, $scope);
 
         if ($invokedClass !== null) {
             return sprintf(
-                'Give `%s` a method named for what it does in place of `__invoke()`, and call it by that name, such as `%s->handle()`.'
-                    . ' If callers pass different functions, take a `Closure` instead.',
+                $handedOn
+                    ? 'Give `%s` a method named for what it does in place of `__invoke()`, and pass that method, such as `%s->handle(...)`.'
+                    : 'Give `%s` a method named for what it does in place of `__invoke()`, and call it by that name, such as `%s->handle()`.',
                 $invokedClass,
                 $this->printer->printExpr($callee),
-            );
+            ) . ' If callers pass different functions, take a `Closure` instead.';
         }
 
         $instruction = match (true) {
@@ -416,9 +473,7 @@ final readonly class CallsThroughANameHeldInAVariable
             ),
         };
 
-        return $instruction
-            . ' such as `strlen(...)` or `$this->handle(...)`.'
-            . ' Don\'t pass the name to `Closure::fromCallable()`, which calls through the same name.';
+        return $instruction . ' such as `strlen(...)` or `$this->handle(...)`.' . $closureSuffix;
     }
 
     /**

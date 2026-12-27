@@ -112,6 +112,20 @@ call_user_func(...$arguments);
 // (`$handler(...$arguments)`).
 ```
 
+`Closure::fromCallable()` whose argument is neither a `Closure` nor a literal:
+
+```php
+$name = 'strlen';
+Closure::fromCallable($name);
+// `Closure::fromCallable()` makes a `Closure` from a name `$name` holds (`'strlen'`), which PHPStan can't
+// follow to a declaration.
+// Tip: `$name` is always `'strlen'`: pass `strlen(...)`.
+
+Closure::fromCallable($handler);
+// Tip: Declare the parameter `Closure $handler`, and have callers pass a first-class callable such as
+// `strlen(...)` or `$this->handle(...)`. Then drop `Closure::fromCallable()`, which a `Closure` doesn't need.
+```
+
 ## What it allows
 
 ```php
@@ -128,6 +142,7 @@ call_user_func($closure);
 call_user_func('strlen', 'x');     // a string literal
 call_user_func([$order, 'save']);  // an array literal whose method is a string literal
 call_user_func([Order::class, 'create']);
+Closure::fromCallable($closure);   // and a literal, as call_user_func() takes one
 ```
 
 A function of the project's own named `call_user_func` is not PHP's, and is not reported.
