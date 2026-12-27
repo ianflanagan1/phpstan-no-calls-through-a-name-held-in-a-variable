@@ -1,0 +1,221 @@
+<?php
+
+declare(strict_types=1);
+
+namespace IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable;
+
+use Closure;
+use PhpParser\Node;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\Name;
+use PHPStan\Analyser\Scope;
+use PHPStan\Node\Printer\ExprPrinter;
+use PHPStan\Reflection\ReflectionProvider;
+use PHPStan\Rules\IdentifierRuleError;
+use PHPStan\Rules\RuleErrorBuilder;
+use PHPStan\Type\ObjectType;
+use PHPStan\Type\VerbosityLevel;
+
+/**
+ * Finds a call, or a `new`, whose function, method or class is named by a value rather than in the
+ * code, so PHPStan can't follow it to a declaration, and builds the error that says how to name it.
+ * The rules hand it the nodes PHPStan gives them.
+ */
+final readonly class CallsThroughANameHeldInAVariable
+{
+    private const string IDENTIFIER = 'call.nameInVariable';
+
+    public function __construct(
+        private ExprPrinter $printer,
+        private ReflectionProvider $reflectionProvider,
+    ) {
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    public function functionCall(FuncCall $call, Scope $scope): array
+    {
+        if (!$call->name instanceof Expr || self::isClosure($call->name, $scope)) {
+            return [];
+        }
+
+        return [$this->error(
+            $call,
+            $this->calleeMessage($call->name, $call->isFirstClassCallable(), $scope),
+            $this->calleeTip($call->name, $scope),
+        )];
+    }
+
+    private function calleeMessage(Expr $callee, bool $firstClassCallable, Scope $scope): string
+    {
+        $type = $scope->getType($callee);
+
+        if ($type->isObject()->yes()) {
+            return sprintf(
+                '%s (`%s`) is called as a function, which runs its `__invoke()` without naming it.',
+                $this->code($callee),
+                $type->describe(VerbosityLevel::precise()),
+            );
+        }
+
+        if ($firstClassCallable) {
+            return sprintf(
+                '`%s(...)` makes a `Closure` from a name %s holds%s, which PHPStan can\'t follow to a declaration.',
+                $this->printer->printExpr($callee),
+                $this->code($callee),
+                $this->typeInBrackets($callee, $scope),
+            );
+        }
+
+        return sprintf(
+            '%s is called by a name it holds%s, which PHPStan can\'t follow to a declaration.',
+            $this->code($callee),
+            $this->typeInBrackets($callee, $scope),
+        );
+    }
+
+    private function calleeTip(Expr $callee, Scope $scope): string
+    {
+        $functionName = $this->onlyFunctionName($callee, $scope);
+
+        if ($functionName !== null) {
+            return $this->always($callee, $scope, sprintf('call `%s()` by name.', $functionName));
+        }
+
+        $invokedClass = self::onlyInvokedClass($callee, $scope);
+
+        if ($invokedClass !== null) {
+            return sprintf(
+                'Give `%s` a method named for what it does in place of `__invoke()`, and call it by that name, such as `%s->handle()`.'
+                    . ' If callers pass different functions, take a `Closure` instead.',
+                $invokedClass,
+                $this->printer->printExpr($callee),
+            );
+        }
+
+        $instruction = match (true) {
+            $callee instanceof Variable && is_string($callee->name) && self::isParameter($callee->name, $scope)
+                => sprintf(
+                    'Declare the parameter `Closure $%s`, and have callers pass a first-class callable',
+                    $callee->name,
+                ),
+            $callee instanceof PropertyFetch && $callee->name instanceof Identifier
+                => sprintf(
+                    'Declare the property `Closure $%s`, and build it from a first-class callable',
+                    $callee->name->toString(),
+                ),
+            default => sprintf(
+                'Make %s a `Closure`, built from a first-class callable',
+                $this->code($callee),
+            ),
+        };
+
+        return $instruction
+            . ' such as `strlen(...)` or `$this->handle(...)`.'
+            . ' Don\'t pass the name to `Closure::fromCallable()`, which calls through the same name.';
+    }
+
+    /**
+     * The class of the object $callee always holds, if it is one class
+     */
+    private static function onlyInvokedClass(Expr $callee, Scope $scope): ?string
+    {
+        $type = $scope->getType($callee);
+        $classNames = $type->getObjectClassNames();
+
+        return $type->isObject()->yes() && count($classNames) === 1 ? $classNames[0] : null;
+    }
+
+    /**
+     * The function $callee always names, if it names exactly one that exists
+     */
+    private function onlyFunctionName(Expr $callee, Scope $scope): ?string
+    {
+        $names = $scope->getType($callee)->getConstantStrings();
+
+        if (count($names) !== 1) {
+            return null;
+        }
+
+        $name = new Name($names[0]->getValue());
+
+        return $this->reflectionProvider->hasFunction($name, null)
+            ? $this->reflectionProvider->getFunction($name, null)->getName()
+            : null;
+    }
+
+    /**
+     * $instruction, after "`$x` is always `'a'`: " where $expr holds the value, or alone where $expr is the literal
+     */
+    private function always(Expr $expr, Scope $scope, string $instruction): string
+    {
+        $type = $this->typeUnlessLiteral($expr, $scope);
+
+        return $type === null
+            ? ucfirst($instruction)
+            : sprintf('%s is always `%s`: %s', $this->code($expr), $type, $instruction);
+    }
+
+    /**
+     * " (`string`)", naming the type PHPStan gives $expr, or nothing where $expr is the literal
+     */
+    private function typeInBrackets(Expr $expr, Scope $scope): string
+    {
+        $type = $this->typeUnlessLiteral($expr, $scope);
+
+        return $type === null ? '' : sprintf(' (`%s`)', $type);
+    }
+
+    /**
+     * The type PHPStan gives $expr, or null where the code already says it, as a literal does
+     */
+    private function typeUnlessLiteral(Expr $expr, Scope $scope): ?string
+    {
+        $type = $scope->getType($expr)->describe(VerbosityLevel::precise());
+
+        return $type === $this->printer->printExpr($expr) ? null : $type;
+    }
+
+    private function code(Expr $expr): string
+    {
+        return sprintf('`%s`', $this->printer->printExpr($expr));
+    }
+
+    private static function isClosure(Expr $expr, Scope $scope): bool
+    {
+        return new ObjectType(Closure::class)->isSuperTypeOf($scope->getType($expr))->yes();
+    }
+
+    private static function isParameter(string $name, Scope $scope): bool
+    {
+        $function = $scope->isInAnonymousFunction()
+            ? $scope->getAnonymousFunctionReflection()
+            : $scope->getFunction();
+
+        if ($function === null) {
+            return false;
+        }
+
+        foreach ($function->getParameters() as $parameter) {
+            if ($parameter->getName() === $name) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function error(Node $node, string $message, string $tip): IdentifierRuleError
+    {
+        return RuleErrorBuilder::message($message)
+            ->identifier(self::IDENTIFIER)
+            ->line($node->getStartLine())
+            ->tip($tip)
+            ->build();
+    }
+}

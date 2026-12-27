@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\Tests;
+
+use IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoCallsThroughANameHeldInAVariableRule;
+use Override;
+use PHPStan\Rules\Rule;
+use PHPStan\Testing\RuleTestCase;
+
+/**
+ * @extends RuleTestCase<NoCallsThroughANameHeldInAVariableRule>
+ */
+class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
+{
+    private const string CLOSURE_EXAMPLES = ' such as `strlen(...)` or `$this->handle(...)`.'
+        . ' Don\'t pass the name to `Closure::fromCallable()`, which calls through the same name.';
+
+    public function test_a_variable_function_call_is_reported_with_the_type_of_the_name_and_a_tip_for_where_it_comes_from(): void
+    {
+        $this->analyse([__DIR__ . '/data/variable-function-calls.php'], [
+            [
+                '`$this->handler` is called by a name it holds (`callable(): mixed`), which PHPStan can\'t follow to a declaration.',
+                26,
+                'Declare the property `Closure $handler`, and build it from a first-class callable' . self::CLOSURE_EXAMPLES,
+            ],
+            [
+                '`$handler` is called by a name it holds (`string`), which PHPStan can\'t follow to a declaration.',
+                32,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES,
+            ],
+            [
+                '`$callback` is called by a name it holds (`callable(): mixed`), which PHPStan can\'t follow to a declaration.',
+                33,
+                'Declare the parameter `Closure $callback`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES,
+            ],
+            [
+                '`$anything` is called by a name it holds (`mixed`), which PHPStan can\'t follow to a declaration.',
+                34,
+                'Declare the parameter `Closure $anything`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES,
+            ],
+            [
+                '`$object` (`IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\Tests\data\VariableFunctionCalls\Handler`) is called as a function, which runs its `__invoke()` without naming it.',
+                35,
+                'Give `IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\Tests\data\VariableFunctionCalls\Handler` a method named for what it does in place of `__invoke()`, and call it by that name, such as `$object->handle()`.'
+                    . ' If callers pass different functions, take a `Closure` instead.',
+            ],
+            [
+                '`$name` is called by a name it holds (`\'strlen\'`), which PHPStan can\'t follow to a declaration.',
+                41,
+                '`$name` is always `\'strlen\'`: call `strlen()` by name.',
+            ],
+            [
+                '`$either` is called by a name it holds (`\'strlen\'|\'trim\'`), which PHPStan can\'t follow to a declaration.',
+                43,
+                'Make `$either` a `Closure`, built from a first-class callable' . self::CLOSURE_EXAMPLES,
+            ],
+            [
+                '`\'strtoupper\'` is called by a name it holds, which PHPStan can\'t follow to a declaration.',
+                44,
+                'Call `strtoupper()` by name.',
+            ],
+        ]);
+    }
+
+    public function test_a_closure_new_static_and_a_static_call_by_name_are_allowed(): void
+    {
+        $this->analyse([__DIR__ . '/data/allowed.php'], []);
+    }
+
+    /**
+     * @return list<string>
+     */
+    #[Override]
+    public static function getAdditionalConfigFiles(): array
+    {
+        return [__DIR__ . '/../rules.neon'];
+    }
+
+    /**
+     * The rule as rules.neon registers it, built by PHPStan's container as a project's would be
+     */
+    #[Override]
+    protected function getRule(): Rule
+    {
+        return self::getContainer()->getByType(NoCallsThroughANameHeldInAVariableRule::class);
+    }
+}

@@ -1,0 +1,43 @@
+{
+    "name": "ianflanagan1/phpstan-no-calls-through-a-name-held-in-a-variable",
+    "description": "PHPStan rule reporting calls through a function, method or class name held in a variable",
+    "type": "phpstan-extension",
+    "license": "MIT",
+    "keywords": ["phpstan", "phpstan-extension", "phpstan-rule", "static analysis"],
+    "authors": [
+        {
+            "name": "Ian Flanagan"
+        }
+    ],
+    "require": {
+        "php": "^8.3",
+        "phpstan/phpstan": "^2.1"
+    },
+    "require-dev": {
+        "laravel/pint": "^1.32",
+        "phpunit/phpunit": "^12.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\": "tests/"
+        },
+        "classmap": [
+            "tests/data/"
+        ]
+    },
+    "extra": {
+        "phpstan": {
+            "includes": [
+                "rules.neon"
+            ]
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

@@ -1,0 +1,6 @@
+services:
+    - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\CallsThroughANameHeldInAVariable
+
+rules:
+    - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoCallsThroughANameHeldInAVariableRule
+    - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoFunctionCallablesThroughANameHeldInAVariableRule
