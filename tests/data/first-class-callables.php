@@ -18,7 +18,7 @@ final class Order
     }
 }
 
-function byName(string $handler, Closure $closure, Order $order, string $action): void
+function byName(string $handler, Closure $closure, Order $order, string $action, string $class): void
 {
     $fromName = $handler(...);
     $fromClosure = $closure(...);
@@ -27,4 +27,5 @@ function byName(string $handler, Closure $closure, Order $order, string $action)
     $fromMethod = $order->save(...);
     $fromStaticMethodName = Order::$action(...);
     $fromStaticMethod = Order::create(...);
+    $fromClassName = $class::create(...);
 }

@@ -9,6 +9,7 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
@@ -77,11 +78,117 @@ final readonly class CallsThroughANameHeldInAVariable
     {
         $errors = [];
 
+        if ($call->class instanceof Expr) {
+            $method = $call->name instanceof Identifier ? $call->name->toString() : $this->methodName($call->name);
+
+            $errors[] = $this->classNameError(
+                $call,
+                $call->class,
+                sprintf('%s::%s%s', $this->classExpression($call->class), $method, $call->isFirstClassCallable() ? '(...)' : '()'),
+                static fn (string $class): string => sprintf('%s::%s()', $class, $method),
+                $scope,
+            );
+        }
+
         if ($call->name instanceof Expr) {
             $errors[] = $this->methodNameError($call, $this->className($call->class) . '::', 'the static method', $call->name, $scope);
         }
 
         return $errors;
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    public function instantiation(New_ $new, Scope $scope): array
+    {
+        if (!$new->class instanceof Expr) {
+            return [];
+        }
+
+        return [$this->classNameError(
+            $new,
+            $new->class,
+            sprintf('new %s()', $this->classExpression($new->class)),
+            static fn (string $class): string => sprintf('new %s()', $class),
+            $scope,
+        )];
+    }
+
+    /**
+     * @param Closure(string): string $codeFor the code that names $class in place of $classExpr
+     */
+    private function classNameError(
+        New_|StaticCall $call,
+        Expr $classExpr,
+        string $shown,
+        Closure $codeFor,
+        Scope $scope,
+    ): IdentifierRuleError {
+        $classes = $this->onlyClasses($classExpr, $scope);
+        $staticMethod = $call->isFirstClassCallable() ? 'makes a `Closure` of a static method of' : 'calls a static method of';
+
+        return $this->error(
+            $call,
+            $scope->getType($classExpr)->isObject()->yes()
+                ? sprintf(
+                    '`%s` %s whatever class %s has%s, not a class named in the code.',
+                    $shown,
+                    $call instanceof New_ ? 'builds an object of' : $staticMethod,
+                    $this->code($classExpr),
+                    $this->typeInBrackets($classExpr, $scope),
+                )
+                : sprintf(
+                    '`%s` %s the class named by %s%s, which PHPStan can\'t follow to a declaration.',
+                    $shown,
+                    $call instanceof New_ ? 'builds' : $staticMethod,
+                    $this->code($classExpr),
+                    $this->typeInBrackets($classExpr, $scope),
+                ),
+            match (count($classes)) {
+                0 => sprintf(
+                    'If this code knows every class, match an enum to `%s`, `%s`, with no default arm.'
+                        . ' If callers supply the classes, take an instance, or a factory `Closure`, built by the entrypoint.',
+                    $codeFor('A'),
+                    $codeFor('B'),
+                ),
+                1 => $this->always($classExpr, $scope, sprintf('write `%s`.', $codeFor($classes[0]))),
+                default => sprintf(
+                    'This code knows every class: match an enum to %s, with no default arm.',
+                    implode(', ', array_map(static fn (string $class): string => sprintf('`%s`', $codeFor($class)), $classes)),
+                ),
+            },
+        );
+    }
+
+    /**
+     * The classes $classExpr can name, written in full, where PHPStan knows them all
+     *
+     * @return list<string>
+     */
+    private function onlyClasses(Expr $classExpr, Scope $scope): array
+    {
+        $type = $scope->getType($classExpr);
+        $names = $type->isObject()->yes()
+            ? $type->getObjectClassNames()
+            : array_map(static fn (ConstantStringType $name): string => $name->getValue(), $type->getConstantStrings());
+
+        return array_map(
+            fn (string $name): string => $this->reflectionProvider->hasClass($name)
+                ? '\\' . $this->reflectionProvider->getClass($name)->getName()
+                : $name,
+            $names,
+        );
+    }
+
+    /**
+     * An expression that names a class, as `new` and `::` take it: a variable alone, anything else in brackets
+     */
+    private function classExpression(Expr $class): string
+    {
+        return $class instanceof Variable
+            ? $this->printer->printExpr($class)
+            : '(' . $this->printer->printExpr($class) . ')';
     }
 
     private function methodNameError(

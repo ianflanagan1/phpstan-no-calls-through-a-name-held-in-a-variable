@@ -107,6 +107,66 @@ class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
         ]);
     }
 
+    public function test_new_and_a_static_call_on_a_class_named_by_a_value_are_reported_with_the_classes_it_can_name(): void
+    {
+        $namespace = '\\IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\data\\ClassNameCalls\\';
+        $order = $namespace . 'Order';
+        $invoice = $namespace . 'Invoice';
+        $orderValue = substr($order, 1);
+        // PHPStan writes a string's backslashes doubled when it describes its type
+        $orderString = str_replace('\\', '\\\\', $orderValue);
+        $invoiceString = str_replace('\\', '\\\\', substr($invoice, 1));
+        $callersSupply = ' If callers supply the classes, take an instance, or a factory `Closure`, built by the entrypoint.';
+
+        $this->analyse([__DIR__ . '/data/class-name-calls.php'], [
+            [
+                '`new $class()` builds the class named by `$class` (`string`), which PHPStan can\'t follow to a declaration.',
+                25,
+                'If this code knows every class, match an enum to `new A()`, `new B()`, with no default arm.' . $callersSupply,
+            ],
+            [
+                '`new ($class . \'Factory\')()` builds the class named by `$class . \'Factory\'` (`non-falsy-string`), which PHPStan can\'t follow to a declaration.',
+                26,
+                'If this code knows every class, match an enum to `new A()`, `new B()`, with no default arm.' . $callersSupply,
+            ],
+            [
+                '`$class::create()` calls a static method of the class named by `$class` (`string`), which PHPStan can\'t follow to a declaration.',
+                27,
+                'If this code knows every class, match an enum to `A::create()`, `B::create()`, with no default arm.' . $callersSupply,
+            ],
+            [
+                '`new $known()` builds the class named by `$known` (`\'' . $orderString . '\'`), which PHPStan can\'t follow to a declaration.',
+                29,
+                '`$known` is always `\'' . $orderString . '\'`: write `new ' . $order . '()`.',
+            ],
+            [
+                '`$known::create()` calls a static method of the class named by `$known` (`\'' . $orderString . '\'`), which PHPStan can\'t follow to a declaration.',
+                30,
+                '`$known` is always `\'' . $orderString . '\'`: write `' . $order . '::create()`.',
+            ],
+            [
+                '`new $either()` builds the class named by `$either` (`\'' . $invoiceString . '\'|\'' . $orderString . '\'`), which PHPStan can\'t follow to a declaration.',
+                32,
+                'This code knows every class: match an enum to `new ' . $invoice . '()`, `new ' . $order . '()`, with no default arm.',
+            ],
+            [
+                '`$order::create()` calls a static method of whatever class `$order` has (`' . $orderValue . '`), not a class named in the code.',
+                33,
+                '`$order` is always `' . $orderValue . '`: write `' . $order . '::create()`.',
+            ],
+            [
+                '`$class::$method()` calls a static method of the class named by `$class` (`string`), which PHPStan can\'t follow to a declaration.',
+                34,
+                'If this code knows every class, match an enum to `A::$method()`, `B::$method()`, with no default arm.' . $callersSupply,
+            ],
+            [
+                '`$class::$method()` calls the static method named by `$method` (`string`), which PHPStan can\'t follow to a declaration.',
+                34,
+                'Match an enum to each method call, with no default arm (`Action::Save => $class::save()`).',
+            ],
+        ]);
+    }
+
     public function test_a_closure_new_static_and_a_static_call_by_name_are_allowed(): void
     {
         $this->analyse([__DIR__ . '/data/allowed.php'], []);
