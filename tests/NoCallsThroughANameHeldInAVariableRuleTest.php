@@ -258,6 +258,32 @@ class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
         ]);
     }
 
+    public function test_a_name_passed_to_a_callable_parameter_of_php_or_a_package_is_reported_but_not_a_closure_a_literal_or_null(): void
+    {
+        $message = static fn (string $function, string $callee, string $type): string => sprintf(
+            '`%s()` calls `%s` by a name it holds (`%s`), which PHPStan can\'t follow to a declaration.',
+            $function,
+            $callee,
+            $type,
+        );
+        $parameterTip = static fn (string $parameter): string => sprintf(
+            'Declare the parameter `Closure $%s`, and have callers pass a first-class callable',
+            $parameter,
+        ) . self::CLOSURE_EXAMPLES;
+        $sorter = 'IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\data\\SomePackage\\Sorter';
+
+        $this->analyse([__DIR__ . '/data/callable-arguments.php'], [
+            [$message('usort', '$compare', 'string'), 27, $parameterTip('compare')],
+            [$message('array_map', '$callback', 'callable(): mixed'), 28, $parameterTip('callback')],
+            [$message('array_filter', '$compare', 'string'), 29, $parameterTip('compare')],
+            [$message($sorter . '::sort', '$compare', 'string'), 30, $parameterTip('compare')],
+            [$message($sorter . '::sort', '$compare', 'string'), 31, $parameterTip('compare')],
+            [$message($sorter . '::sortStatic', '$compare', 'string'), 32, $parameterTip('compare')],
+            [$message('CallbackFilterIterator::__construct', '$compare', 'string'), 33, $parameterTip('compare')],
+            [$message('usort', '$name', "'strcmp'"), 35, '`$name` is always `\'strcmp\'`: pass `strcmp(...)`.'],
+        ]);
+    }
+
     public function test_a_function_of_this_project_named_call_user_func_is_allowed(): void
     {
         $this->analyse([__DIR__ . '/data/own-call-user-func.php'], []);

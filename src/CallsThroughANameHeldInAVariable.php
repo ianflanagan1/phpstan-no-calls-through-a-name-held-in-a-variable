@@ -21,11 +21,17 @@ use PhpParser\Node\Name;
 use PhpParser\Node\Scalar\String_;
 use PHPStan\Analyser\Scope;
 use PHPStan\Node\Printer\ExprPrinter;
+use PHPStan\Reflection\ExtendedMethodReflection;
+use PHPStan\Reflection\ParameterReflection;
+use PHPStan\Reflection\ParametersAcceptor;
+use PHPStan\Reflection\ParametersAcceptorSelector;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\RuleErrorBuilder;
 use PHPStan\Type\Constant\ConstantStringType;
 use PHPStan\Type\ObjectType;
+use PHPStan\Type\Type;
+use PHPStan\Type\TypeCombinator;
 use PHPStan\Type\VerbosityLevel;
 
 /**
@@ -71,8 +77,21 @@ final readonly class CallsThroughANameHeldInAVariable
     public function methodCall(MethodCall|NullsafeMethodCall $call, Scope $scope): array
     {
         // PHPStan reads `$a?->$m()` as a NullsafeMethodCall and again as a MethodCall it marks so
-        if (!$call->name instanceof Expr || $call->getAttribute('virtualNullsafeMethodCall') === true) {
+        if ($call->getAttribute('virtualNullsafeMethodCall') === true) {
             return [];
+        }
+
+        if ($call->name instanceof Identifier) {
+            if ($call->isFirstClassCallable()) {
+                return [];
+            }
+
+            $method = $scope->getMethodReflection(
+                TypeCombinator::removeNull($scope->getType($call->var)),
+                $call->name->toString(),
+            );
+
+            return $method === null ? [] : $this->methodArguments($method, $call->getArgs(), $scope);
         }
 
         $target = $this->printer->printExpr($call->var) . ($call instanceof NullsafeMethodCall ? '?->' : '->');
@@ -86,7 +105,7 @@ final readonly class CallsThroughANameHeldInAVariable
     public function staticCall(StaticCall $call, Scope $scope): array
     {
         if ($call->class instanceof Name && $call->name instanceof Identifier) {
-            return $this->fromCallable($call, $call->class, $call->name, $scope);
+            return $this->namedStaticCall($call, $call->class, $call->name, $scope);
         }
 
         $errors = [];
@@ -113,16 +132,30 @@ final readonly class CallsThroughANameHeldInAVariable
     /**
      * @return list<IdentifierRuleError>
      */
-    private function fromCallable(StaticCall $call, Name $class, Identifier $method, Scope $scope): array
+    private function namedStaticCall(StaticCall $call, Name $class, Identifier $method, Scope $scope): array
     {
-        if (
-            $call->isFirstClassCallable()
-            || strcasecmp($scope->resolveName($class), Closure::class) !== 0
-            || $method->toLowerString() !== 'fromcallable'
-        ) {
+        $className = $scope->resolveName($class);
+
+        if ($call->isFirstClassCallable() || !$this->reflectionProvider->hasClass($className)) {
             return [];
         }
 
+        if (strcasecmp($className, Closure::class) === 0 && $method->toLowerString() === 'fromcallable') {
+            return $this->fromCallable($call, $scope);
+        }
+
+        $classReflection = $this->reflectionProvider->getClass($className);
+
+        return $classReflection->hasMethod($method->toString())
+            ? $this->methodArguments($classReflection->getMethod($method->toString(), $scope), $call->getArgs(), $scope)
+            : [];
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    private function fromCallable(StaticCall $call, Scope $scope): array
+    {
         $callee = $call->getArgs()[0] ?? null;
 
         if ($callee === null || self::isLiteralCallable($callee->value) || self::isClosure($callee->value, $scope)) {
@@ -156,6 +189,20 @@ final readonly class CallsThroughANameHeldInAVariable
      */
     public function instantiation(New_ $new, Scope $scope): array
     {
+        if ($new->class instanceof Name) {
+            $className = $scope->resolveName($new->class);
+
+            if (!$this->reflectionProvider->hasClass($className)) {
+                return [];
+            }
+
+            $class = $this->reflectionProvider->getClass($className);
+
+            return $class->hasConstructor()
+                ? $this->methodArguments($class->getConstructor(), $new->getArgs(), $scope)
+                : [];
+        }
+
         if (!$new->class instanceof Expr) {
             return [];
         }
@@ -319,10 +366,18 @@ final readonly class CallsThroughANameHeldInAVariable
             return [];
         }
 
-        $function = $this->reflectionProvider->getFunction($name, $scope)->getName();
+        $reflection = $this->reflectionProvider->getFunction($name, $scope);
+        $function = $reflection->getName();
+
+        if (!in_array($function, ['call_user_func', 'call_user_func_array'], true)) {
+            return self::isForeign($reflection->isBuiltin(), $reflection->getFileName())
+                ? $this->callableArguments($function . '()', $reflection->getVariants(), $call->getArgs(), $scope)
+                : [];
+        }
+
         $callee = self::callbackArgument($call);
 
-        if (!in_array($function, ['call_user_func', 'call_user_func_array'], true) || $callee === null) {
+        if ($callee === null) {
             return [];
         }
 
@@ -367,6 +422,118 @@ final readonly class CallsThroughANameHeldInAVariable
                 self::NOT_FROM_CALLABLE . sprintf(' Then call `%s()` itself in place of `%s()`.', $this->operand($callee->value), $function),
             ),
         )];
+    }
+
+    /**
+     * @param array<Arg> $arguments
+     * @return list<IdentifierRuleError>
+     */
+    private function methodArguments(ExtendedMethodReflection $method, array $arguments, Scope $scope): array
+    {
+        $class = $method->getDeclaringClass();
+
+        return self::isForeign($class->isBuiltin(), $class->getFileName())
+            ? $this->callableArguments(
+                sprintf('%s::%s()', $class->getName(), $method->getName()),
+                $method->getVariants(),
+                $arguments,
+                $scope,
+            )
+            : [];
+    }
+
+    /**
+     * The arguments that name a function by a value, passed to a parameter of PHP's or a package's that takes
+     * one; this project's own callable parameters are no-callable-type's to report
+     *
+     * @param list<ParametersAcceptor> $variants
+     * @param array<Arg> $arguments
+     * @return list<IdentifierRuleError>
+     */
+    private function callableArguments(string $function, array $variants, array $arguments, Scope $scope): array
+    {
+        $acceptor = ParametersAcceptorSelector::selectFromArgs($scope, $arguments, $variants);
+        $errors = [];
+
+        foreach (array_values($arguments) as $position => $argument) {
+            if ($argument->unpack) {
+                break;
+            }
+
+            $parameter = self::parameterFor($acceptor, $position, $argument);
+
+            if ($parameter === null || !self::takesAFunction($parameter->getType())) {
+                continue;
+            }
+
+            $value = $argument->value;
+            $type = $scope->getType($value);
+
+            if (
+                $type->isNull()->yes()
+                || self::isLiteralCallable($value)
+                || new ObjectType(Closure::class)->isSuperTypeOf(TypeCombinator::removeNull($type))->yes()
+            ) {
+                continue;
+            }
+
+            $errors[] = $this->error(
+                $argument,
+                $type->isObject()->yes()
+                    ? sprintf(
+                        '`%s` calls %s%s as a function, which runs its `__invoke()` without naming it.',
+                        $function,
+                        $this->code($value),
+                        $this->typeInBrackets($value, $scope),
+                    )
+                    : sprintf(
+                        '`%s` calls %s by a name it holds%s, which PHPStan can\'t follow to a declaration.',
+                        $function,
+                        $this->code($value),
+                        $this->typeInBrackets($value, $scope),
+                    ),
+                $this->calleeTip($value, $scope, true, self::NOT_FROM_CALLABLE),
+            );
+        }
+
+        return $errors;
+    }
+
+    private static function parameterFor(ParametersAcceptor $acceptor, int $position, Arg $argument): ?ParameterReflection
+    {
+        $parameters = $acceptor->getParameters();
+
+        if ($argument->name !== null) {
+            foreach ($parameters as $parameter) {
+                if ($parameter->getName() === $argument->name->toString()) {
+                    return $parameter;
+                }
+            }
+
+            return null;
+        }
+
+        $last = $parameters === [] ? null : $parameters[count($parameters) - 1];
+
+        return $parameters[$position] ?? ($acceptor->isVariadic() ? $last : null);
+    }
+
+    /**
+     * Whether a parameter of this type takes a function a call can name by a value: callable, not Closure
+     */
+    private static function takesAFunction(Type $type): bool
+    {
+        $type = TypeCombinator::removeNull($type);
+
+        return $type->isCallable()->yes() && !new ObjectType(Closure::class)->isSuperTypeOf($type)->yes();
+    }
+
+    /**
+     * Whether a function or class is PHP's or a package's, by being built in or in a file under vendor/
+     */
+    private static function isForeign(bool $builtin, ?string $fileName): bool
+    {
+        return $builtin || ($fileName !== null && str_contains($fileName, DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR));
     }
 
     /**

@@ -126,6 +126,25 @@ Closure::fromCallable($handler);
 // `strlen(...)` or `$this->handle(...)`. Then drop `Closure::fromCallable()`, which a `Closure` doesn't need.
 ```
 
+An argument passed to a `callable` parameter of PHP's or a package's function, method or constructor (a package's code is any under a `vendor/` directory) that is neither a `Closure` nor a literal:
+
+```php
+usort($items, $compare);
+// `usort()` calls `$compare` by a name it holds (`string`), which PHPStan can't follow to a declaration.
+// Tip: Declare the parameter `Closure $compare`, and have callers pass a first-class callable such as
+// `strlen(...)` or `$this->handle(...)`. Don't pass the name to `Closure::fromCallable()`, which calls
+// through the same name.
+
+$name = 'strcmp';
+usort($items, $name);
+// Tip: `$name` is always `'strcmp'`: pass `strcmp(...)`.
+
+new CallbackFilterIterator($iterator, $accept);
+// `CallbackFilterIterator::__construct()` calls `$accept` by a name it holds (`string`), …
+```
+
+A `callable` parameter of this project's own code isn't reported here: no parameter of its own should be `callable`.
+
 ## What it allows
 
 ```php
@@ -143,6 +162,8 @@ call_user_func('strlen', 'x');     // a string literal
 call_user_func([$order, 'save']);  // an array literal whose method is a string literal
 call_user_func([Order::class, 'create']);
 Closure::fromCallable($closure);   // and a literal, as call_user_func() takes one
+usort($items, strcmp(...));        // a Closure, or a literal, passed to a callable parameter
+array_map(null, $items, $other);   // null, where the parameter takes it
 ```
 
 A function of the project's own named `call_user_func` is not PHP's, and is not reported.
