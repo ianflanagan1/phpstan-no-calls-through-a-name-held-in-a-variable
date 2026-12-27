@@ -167,6 +167,62 @@ class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
         ]);
     }
 
+    public function test_call_user_func_through_a_name_is_reported_but_not_with_a_closure_or_a_literal(): void
+    {
+        $invokable = 'IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\data\\CallUserFunc\\Invokable';
+        $then = static fn (string $function): string => sprintf(' Then call `$handler()` itself in place of `%s()`.', $function);
+
+        $this->analyse([__DIR__ . '/data/call-user-func.php'], [
+            [
+                '`call_user_func()` calls `$handler` by a name it holds (`string`), which PHPStan can\'t follow to a declaration.',
+                24,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES . $then('call_user_func'),
+            ],
+            [
+                '`call_user_func_array()` calls `$callback` by a name it holds (`callable(): mixed`), which PHPStan can\'t follow to a declaration.',
+                25,
+                'Declare the parameter `Closure $callback`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES
+                    . ' Then call `$callback()` itself in place of `call_user_func_array()`.',
+            ],
+            [
+                '`call_user_func()` calls `$handler` by a name it holds (`string`), which PHPStan can\'t follow to a declaration.',
+                26,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES . $then('call_user_func'),
+            ],
+            [
+                '`call_user_func()` calls `$handler` by a name it holds (`string`), which PHPStan can\'t follow to a declaration.',
+                27,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES . $then('call_user_func'),
+            ],
+            [
+                '`call_user_func()` calls `$handler` by a name it holds (`string`), which PHPStan can\'t follow to a declaration.',
+                28,
+                'Declare the parameter `Closure $handler`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES . $then('call_user_func'),
+            ],
+            [
+                '`call_user_func()` takes the function it calls from the unpacked `$arguments`, which PHPStan can\'t follow to a declaration.',
+                29,
+                'Take the function as a `Closure` of its own, and call it directly with the rest unpacked (`$handler(...$arguments)`).',
+            ],
+            [
+                '`call_user_func()` calls `$name` by a name it holds (`\'strlen\'`), which PHPStan can\'t follow to a declaration.',
+                31,
+                '`$name` is always `\'strlen\'`: call `strlen()` by name.',
+            ],
+            [
+                '`call_user_func()` calls `$object` (`' . $invokable . '`) as a function, which runs its `__invoke()` without naming it.',
+                32,
+                'Give `' . $invokable . '` a method named for what it does in place of `__invoke()`, and call it by that name, such as `$object->handle()`.'
+                    . ' If callers pass different functions, take a `Closure` instead.',
+            ],
+        ]);
+    }
+
+    public function test_a_function_of_this_project_named_call_user_func_is_allowed(): void
+    {
+        $this->analyse([__DIR__ . '/data/own-call-user-func.php'], []);
+    }
+
     public function test_a_closure_new_static_and_a_static_call_by_name_are_allowed(): void
     {
         $this->analyse([__DIR__ . '/data/allowed.php'], []);

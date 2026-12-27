@@ -19,7 +19,7 @@ Requires PHP 8.3+ and PHPStan 2.1+.
 
 ## What it reports
 
-`$f()` and `$f(...)` where `$f` is not a `Closure`, and `$o->$m()`, `$o?->$m()`, `$o->{expr}()` `A::$m()`, `$class::m()` and `new $class()`, with their `(...)` forms. Identifier: `call.nameInVariable`.
+`$f()` and `$f(...)` where `$f` is not a `Closure`, and `$o->$m()`, `$o?->$m()`, `$o->{expr}()` `A::$m()`, `$class::m()` and `new $class()`, with their `(...)` forms, and `call_user_func()` and `call_user_func_array()` whose function is neither a `Closure` nor a literal. Identifier: `call.nameInVariable`.
 
 ## Development
 

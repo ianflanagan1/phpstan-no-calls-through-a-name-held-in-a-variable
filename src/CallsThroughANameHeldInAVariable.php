@@ -6,7 +6,9 @@ namespace IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable;
 
 use Closure;
 use PhpParser\Node;
+use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\New_;
@@ -16,6 +18,7 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use PhpParser\Node\Scalar\String_;
 use PHPStan\Analyser\Scope;
 use PHPStan\Node\Printer\ExprPrinter;
 use PHPStan\Reflection\ReflectionProvider;
@@ -45,7 +48,11 @@ final readonly class CallsThroughANameHeldInAVariable
      */
     public function functionCall(FuncCall $call, Scope $scope): array
     {
-        if (!$call->name instanceof Expr || self::isClosure($call->name, $scope)) {
+        if ($call->name instanceof Name) {
+            return $this->callUserFunc($call, $call->name, $scope);
+        }
+
+        if (self::isClosure($call->name, $scope)) {
             return [];
         }
 
@@ -84,7 +91,7 @@ final readonly class CallsThroughANameHeldInAVariable
             $errors[] = $this->classNameError(
                 $call,
                 $call->class,
-                sprintf('%s::%s%s', $this->classExpression($call->class), $method, $call->isFirstClassCallable() ? '(...)' : '()'),
+                sprintf('%s::%s%s', $this->operand($call->class), $method, $call->isFirstClassCallable() ? '(...)' : '()'),
                 static fn (string $class): string => sprintf('%s::%s()', $class, $method),
                 $scope,
             );
@@ -109,7 +116,7 @@ final readonly class CallsThroughANameHeldInAVariable
         return [$this->classNameError(
             $new,
             $new->class,
-            sprintf('new %s()', $this->classExpression($new->class)),
+            sprintf('new %s()', $this->operand($new->class)),
             static fn (string $class): string => sprintf('new %s()', $class),
             $scope,
         )];
@@ -182,13 +189,13 @@ final readonly class CallsThroughANameHeldInAVariable
     }
 
     /**
-     * An expression that names a class, as `new` and `::` take it: a variable alone, anything else in brackets
+     * An expression as `new`, `::` and a call take it: a variable alone, anything else in brackets
      */
-    private function classExpression(Expr $class): string
+    private function operand(Expr $expr): string
     {
-        return $class instanceof Variable
-            ? $this->printer->printExpr($class)
-            : '(' . $this->printer->printExpr($class) . ')';
+        return $expr instanceof Variable
+            ? $this->printer->printExpr($expr)
+            : '(' . $this->printer->printExpr($expr) . ')';
     }
 
     private function methodNameError(
@@ -254,6 +261,95 @@ final readonly class CallsThroughANameHeldInAVariable
                 $methods,
             )),
         );
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    private function callUserFunc(FuncCall $call, Name $name, Scope $scope): array
+    {
+        if ($call->isFirstClassCallable() || !$this->reflectionProvider->hasFunction($name, $scope)) {
+            return [];
+        }
+
+        $function = $this->reflectionProvider->getFunction($name, $scope)->getName();
+        $callee = self::callbackArgument($call);
+
+        if (!in_array($function, ['call_user_func', 'call_user_func_array'], true) || $callee === null) {
+            return [];
+        }
+
+        if ($callee->unpack) {
+            return [$this->error(
+                $call,
+                sprintf(
+                    '`%s()` takes the function it calls from the unpacked %s, which PHPStan can\'t follow to a declaration.',
+                    $function,
+                    $this->code($callee->value),
+                ),
+                sprintf(
+                    'Take the function as a `Closure` of its own, and call it directly with the rest unpacked (`$handler(...%s)`).',
+                    $this->printer->printExpr($callee->value),
+                ),
+            )];
+        }
+
+        if (self::isLiteralCallable($callee->value) || self::isClosure($callee->value, $scope)) {
+            return [];
+        }
+
+        $tip = $this->calleeTip($callee->value, $scope);
+
+        return [$this->error(
+            $call,
+            $scope->getType($callee->value)->isObject()->yes()
+                ? sprintf(
+                    '`%s()` calls %s%s as a function, which runs its `__invoke()` without naming it.',
+                    $function,
+                    $this->code($callee->value),
+                    $this->typeInBrackets($callee->value, $scope),
+                )
+                : sprintf(
+                    '`%s()` calls %s by a name it holds%s, which PHPStan can\'t follow to a declaration.',
+                    $function,
+                    $this->code($callee->value),
+                    $this->typeInBrackets($callee->value, $scope),
+                ),
+            $this->onlyFunctionName($callee->value, $scope) === null && self::onlyInvokedClass($callee->value, $scope) === null
+                ? sprintf('%s Then call `%s()` itself in place of `%s()`.', $tip, $this->operand($callee->value), $function)
+                : $tip,
+        )];
+    }
+
+    /**
+     * The argument call_user_func() and call_user_func_array() take the function from: named `callback`, or first
+     */
+    private static function callbackArgument(FuncCall $call): ?Arg
+    {
+        $arguments = $call->getArgs();
+
+        foreach ($arguments as $argument) {
+            if ($argument->name?->toString() === 'callback') {
+                return $argument;
+            }
+        }
+
+        return $arguments !== [] && $arguments[0]->name === null ? $arguments[0] : null;
+    }
+
+    /**
+     * A function named in the code: a string literal, or an array literal whose method is one (`[$this, 'save']`)
+     */
+    private static function isLiteralCallable(Expr $callee): bool
+    {
+        if ($callee instanceof String_) {
+            return true;
+        }
+
+        return $callee instanceof Array_
+            && count($callee->items) === 2
+            && !$callee->items[0]->unpack
+            && $callee->items[1]->value instanceof String_;
     }
 
     private function calleeMessage(Expr $callee, bool $firstClassCallable, Scope $scope): string
