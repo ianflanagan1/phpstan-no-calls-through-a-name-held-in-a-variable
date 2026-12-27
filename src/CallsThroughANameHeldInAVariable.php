@@ -519,13 +519,15 @@ final readonly class CallsThroughANameHeldInAVariable
     }
 
     /**
-     * Whether a parameter of this type takes a function a call can name by a value: callable, not Closure
+     * Whether a parameter of this type takes a function a call can name by a value: callable, not a
+     * named class. A Closure names no function, and a class with __invoke() is a type of its own,
+     * whose object the function may use by any of its methods.
      */
     private static function takesAFunction(Type $type): bool
     {
         $type = TypeCombinator::removeNull($type);
 
-        return $type->isCallable()->yes() && !new ObjectType(Closure::class)->isSuperTypeOf($type)->yes();
+        return $type->isCallable()->yes() && !($type->isObject()->yes() && $type->getObjectClassNames() !== []);
     }
 
     /**

@@ -284,6 +284,24 @@ class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
         ]);
     }
 
+    public function test_an_object_passed_to_a_packages_parameter_typed_as_its_class_is_allowed_though_the_class_has_invoke_but_not_one_passed_as_a_callable(): void
+    {
+        $package = 'IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\data\\SomePackage';
+
+        $this->analyse([__DIR__ . '/data/invokable-class-arguments.php'], [
+            [
+                sprintf('`%s\Checker::checkEither()` calls `$name` by a name it holds (`string`), which PHPStan can\'t follow to a declaration.', $package),
+                14,
+                'Declare the parameter `Closure $name`, and have callers pass a first-class callable' . self::CLOSURE_EXAMPLES,
+            ],
+            [
+                sprintf('`%1$s\Checker::call()` calls `$constraint` (`%1$s\Constraint`) as a function, which runs its `__invoke()` without naming it.', $package),
+                15,
+                sprintf('Give `%s\Constraint` a method named for what it does in place of `__invoke()`, and pass that method, such as `$constraint->handle(...)`. If callers pass different functions, take a `Closure` instead.', $package),
+            ],
+        ]);
+    }
+
     public function test_a_function_of_this_project_named_call_user_func_is_allowed(): void
     {
         $this->analyse([__DIR__ . '/data/own-call-user-func.php'], []);

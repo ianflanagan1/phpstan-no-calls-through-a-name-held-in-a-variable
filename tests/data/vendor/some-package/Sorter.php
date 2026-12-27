@@ -24,3 +24,43 @@ final class Sorter
         return $items;
     }
 }
+
+/**
+ * A class a package calls by a method it names, though its objects can be called as functions too
+ */
+final class Constraint
+{
+    public function __invoke(int $item): bool
+    {
+        return $this->evaluate($item);
+    }
+
+    public function evaluate(int $item): bool
+    {
+        return $item > 0;
+    }
+}
+
+final class Checker
+{
+    public function check(int $item, Constraint $constraint): bool
+    {
+        return $constraint->evaluate($item);
+    }
+
+    public function checkIfGiven(int $item, ?Constraint $constraint): bool
+    {
+        return $constraint === null || $constraint->evaluate($item);
+    }
+
+    public function checkEither(int $item, Constraint|callable $constraint): bool
+    {
+        return $constraint instanceof Constraint ? $constraint->evaluate($item) : (bool) $constraint($item);
+    }
+
+    /** @param callable&object $constraint */
+    public function call(int $item, object $constraint): bool
+    {
+        return (bool) $constraint($item);
+    }
+}

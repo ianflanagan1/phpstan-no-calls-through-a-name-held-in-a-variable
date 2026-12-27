@@ -164,6 +164,7 @@ call_user_func([Order::class, 'create']);
 Closure::fromCallable($closure);   // and a literal, as call_user_func() takes one
 usort($items, strcmp(...));        // a Closure, or a literal, passed to a callable parameter
 array_map(null, $items, $other);   // null, where the parameter takes it
+Assert::assertThat($ok, $isTrue);  // a parameter typed as a class, here PHPUnit's Constraint, though it has __invoke()
 ```
 
 A function of the project's own named `call_user_func` is not PHP's, and is not reported.
