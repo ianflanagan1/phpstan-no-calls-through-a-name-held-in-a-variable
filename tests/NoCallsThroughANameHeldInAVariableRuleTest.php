@@ -64,6 +64,49 @@ class NoCallsThroughANameHeldInAVariableRuleTest extends RuleTestCase
         ]);
     }
 
+    public function test_a_method_call_by_a_name_held_in_a_value_is_reported_with_a_match_on_an_enum_or_the_one_method_it_names(): void
+    {
+        $order = '\\IanFlanagan\\PhpstanRules\\NoCallsThroughANameHeldInAVariable\\Tests\\data\\MethodNameCalls\\Order';
+
+        $this->analyse([__DIR__ . '/data/method-name-calls.php'], [
+            [
+                '`$order->$action()` calls the method named by `$action` (`string`), which PHPStan can\'t follow to a declaration.',
+                25,
+                'Match an enum to each method call, with no default arm (`Action::Save => $order->save()`).',
+            ],
+            [
+                '`$maybe?->$action()` calls the method named by `$action` (`string`), which PHPStan can\'t follow to a declaration.',
+                26,
+                'Match an enum to each method call, with no default arm (`Action::Save => $maybe?->save()`).',
+            ],
+            [
+                '`$order->{\'save\'}()` calls the method named by `\'save\'`, which PHPStan can\'t follow to a declaration.',
+                27,
+                'Call `$order->save()`.',
+            ],
+            [
+                '`$order->{$action . \'All\'}()` calls the method named by `$action . \'All\'` (`non-falsy-string`), which PHPStan can\'t follow to a declaration.',
+                28,
+                'Match an enum to each method call, with no default arm (`Action::Save => $order->save()`).',
+            ],
+            [
+                '`$order->$known()` calls the method named by `$known` (`\'delete\'|\'save\'`), which PHPStan can\'t follow to a declaration.',
+                30,
+                'Match an enum to each method call, with no default arm: `Action::Delete => $order->delete()`, `Action::Save => $order->save()`.',
+            ],
+            [
+                '`' . $order . '::$action()` calls the static method named by `$action` (`string`), which PHPStan can\'t follow to a declaration.',
+                31,
+                'Match an enum to each method call, with no default arm (`Action::Save => ' . $order . '::save()`).',
+            ],
+            [
+                '`' . $order . '::$make()` calls the static method named by `$make` (`\'create\'`), which PHPStan can\'t follow to a declaration.',
+                33,
+                '`$make` is always `\'create\'`: call `' . $order . '::create()`.',
+            ],
+        ]);
+    }
+
     public function test_a_closure_new_static_and_a_static_call_by_name_are_allowed(): void
     {
         $this->analyse([__DIR__ . '/data/allowed.php'], []);

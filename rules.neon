@@ -4,3 +4,5 @@ services:
 rules:
     - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoCallsThroughANameHeldInAVariableRule
     - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoFunctionCallablesThroughANameHeldInAVariableRule
+    - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoMethodCallablesThroughANameHeldInAVariableRule
+    - IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\NoStaticMethodCallablesThroughANameHeldInAVariableRule

@@ -6,9 +6,25 @@ namespace IanFlanagan\PhpstanRules\NoCallsThroughANameHeldInAVariable\Tests\data
 
 use Closure;
 
-function byName(string $handler, Closure $closure): void
+final class Order
+{
+    public function save(): void
+    {
+    }
+
+    public static function create(): self
+    {
+        return new self();
+    }
+}
+
+function byName(string $handler, Closure $closure, Order $order, string $action): void
 {
     $fromName = $handler(...);
     $fromClosure = $closure(...);
     $fromFunction = strlen(...);
+    $fromMethodName = $order->$action(...);
+    $fromMethod = $order->save(...);
+    $fromStaticMethodName = Order::$action(...);
+    $fromStaticMethod = Order::create(...);
 }

@@ -31,5 +31,4 @@ function byName(Order $order, ?Order $maybe, string $action, bool $remove): void
     Order::$action();
     $make = 'create';
     Order::$make();
-    $order->$action(...);
 }

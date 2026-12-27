@@ -1,6 +1,6 @@
 # phpstan-no-calls-through-a-name-held-in-a-variable
 
-A PHPStan rule that reports a call through a function name held in a variable, which PHPStan can't follow to a declaration.
+A PHPStan rule that reports a call through a function or method name held in a variable, which PHPStan can't follow to a declaration.
 
 ## Installation
 
@@ -19,7 +19,7 @@ Requires PHP 8.3+ and PHPStan 2.1+.
 
 ## What it reports
 
-`$f()` and `$f(...)` where `$f` is not a `Closure`. Identifier: `call.nameInVariable`.
+`$f()` and `$f(...)` where `$f` is not a `Closure`, and `$o->$m()`, `$o?->$m()`, `$o->{expr}()` and `A::$m()`, with their `(...)` forms. Identifier: `call.nameInVariable`.
 
 ## Development
 

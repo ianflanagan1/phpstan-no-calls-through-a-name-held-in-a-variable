@@ -8,6 +8,9 @@ use Override;
 use PhpParser\Node;
 use PhpParser\Node\Expr\CallLike;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
+use PhpParser\Node\Expr\StaticCall;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 
@@ -47,6 +50,8 @@ final readonly class NoCallsThroughANameHeldInAVariableRule implements Rule
     {
         return match (true) {
             $node instanceof FuncCall => $this->calls->functionCall($node, $scope),
+            $node instanceof MethodCall, $node instanceof NullsafeMethodCall => $this->calls->methodCall($node, $scope),
+            $node instanceof StaticCall => $this->calls->staticCall($node, $scope),
             default => [],
         };
     }

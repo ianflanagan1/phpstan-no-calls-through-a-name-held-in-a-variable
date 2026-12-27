@@ -19,7 +19,7 @@ class NoFunctionCallablesThroughANameHeldInAVariableRuleTest extends RuleTestCas
         $this->analyse([__DIR__ . '/data/first-class-callables.php'], [
             [
                 '`$handler(...)` makes a `Closure` from a name `$handler` holds (`string`), which PHPStan can\'t follow to a declaration.',
-                11,
+                23,
                 'Declare the parameter `Closure $handler`, and have callers pass a first-class callable such as `strlen(...)` or `$this->handle(...)`.'
                     . ' Don\'t pass the name to `Closure::fromCallable()`, which calls through the same name.',
             ],

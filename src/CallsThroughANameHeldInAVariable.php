@@ -8,7 +8,10 @@ use Closure;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\NullsafeMethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -17,6 +20,7 @@ use PHPStan\Node\Printer\ExprPrinter;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
 use PHPStan\Rules\RuleErrorBuilder;
+use PHPStan\Type\Constant\ConstantStringType;
 use PHPStan\Type\ObjectType;
 use PHPStan\Type\VerbosityLevel;
 
@@ -49,6 +53,100 @@ final readonly class CallsThroughANameHeldInAVariable
             $this->calleeMessage($call->name, $call->isFirstClassCallable(), $scope),
             $this->calleeTip($call->name, $scope),
         )];
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    public function methodCall(MethodCall|NullsafeMethodCall $call, Scope $scope): array
+    {
+        // PHPStan reads `$a?->$m()` as a NullsafeMethodCall and again as a MethodCall it marks so
+        if (!$call->name instanceof Expr || $call->getAttribute('virtualNullsafeMethodCall') === true) {
+            return [];
+        }
+
+        $target = $this->printer->printExpr($call->var) . ($call instanceof NullsafeMethodCall ? '?->' : '->');
+
+        return [$this->methodNameError($call, $target, 'the method', $call->name, $scope)];
+    }
+
+    /**
+     * @return list<IdentifierRuleError>
+     */
+    public function staticCall(StaticCall $call, Scope $scope): array
+    {
+        $errors = [];
+
+        if ($call->name instanceof Expr) {
+            $errors[] = $this->methodNameError($call, $this->className($call->class) . '::', 'the static method', $call->name, $scope);
+        }
+
+        return $errors;
+    }
+
+    private function methodNameError(
+        MethodCall|NullsafeMethodCall|StaticCall $call,
+        string $target,
+        string $kind,
+        Expr $name,
+        Scope $scope,
+    ): IdentifierRuleError {
+        return $this->error(
+            $call,
+            sprintf(
+                '`%s%s%s` %s %s named by %s%s, which PHPStan can\'t follow to a declaration.',
+                $target,
+                $this->methodName($name),
+                $call->isFirstClassCallable() ? '(...)' : '()',
+                $call->isFirstClassCallable() ? 'makes a `Closure` of' : 'calls',
+                $kind,
+                $this->code($name),
+                $this->typeInBrackets($name, $scope),
+            ),
+            $this->methodNameTip($target, $name, $scope),
+        );
+    }
+
+    /**
+     * A method name held in a value, as the call writes it: `$m`, or `{expression}`
+     */
+    private function methodName(Expr $name): string
+    {
+        return $name instanceof Variable && is_string($name->name)
+            ? '$' . $name->name
+            : '{' . $this->printer->printExpr($name) . '}';
+    }
+
+    /**
+     * A class named in the code, as it would be written in full, or the expression that names it
+     */
+    private function className(Name|Expr $class): string
+    {
+        return $class instanceof Name ? $class->toCodeString() : $this->printer->printExpr($class);
+    }
+
+    private function methodNameTip(string $target, Expr $name, Scope $scope): string
+    {
+        $methods = array_map(
+            static fn (ConstantStringType $method): string => $method->getValue(),
+            $scope->getType($name)->getConstantStrings(),
+        );
+
+        if (count($methods) === 1) {
+            return $this->always($name, $scope, sprintf('call `%s%s()`.', $target, $methods[0]));
+        }
+
+        if ($methods === []) {
+            return sprintf('Match an enum to each method call, with no default arm (`Action::Save => %ssave()`).', $target);
+        }
+
+        return sprintf(
+            'Match an enum to each method call, with no default arm: %s.',
+            implode(', ', array_map(
+                static fn (string $method): string => sprintf('`Action::%s => %s%s()`', ucfirst($method), $target, $method),
+                $methods,
+            )),
+        );
     }
 
     private function calleeMessage(Expr $callee, bool $firstClassCallable, Scope $scope): string
