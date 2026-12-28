@@ -468,11 +468,12 @@ final readonly class CallsThroughANameHeldInAVariable
 
             $value = $argument->value;
             $type = $scope->getType($value);
+            $closure = new ObjectType(Closure::class);
 
             if (
                 $type->isNull()->yes()
                 || self::isLiteralCallable($value)
-                || new ObjectType(Closure::class)->isSuperTypeOf(TypeCombinator::removeNull($type))->yes()
+                || $closure->isSuperTypeOf(TypeCombinator::removeNull($type))->yes()
             ) {
                 continue;
             }
@@ -713,7 +714,9 @@ final readonly class CallsThroughANameHeldInAVariable
 
     private static function isClosure(Expr $expr, Scope $scope): bool
     {
-        return new ObjectType(Closure::class)->isSuperTypeOf($scope->getType($expr))->yes();
+        $closure = new ObjectType(Closure::class);
+
+        return $closure->isSuperTypeOf($scope->getType($expr))->yes();
     }
 
     private static function isParameter(string $name, Scope $scope): bool
